@@ -8,6 +8,7 @@ import CssBaseline from '@mui/material/CssBaseline';
 import ErrorContext from './components/ErrorContext';
 import { WhoAmIProvider } from './components/WhoAmIContext';
 import UIConfigProvider, { PaletteType } from './components/UIConfig';
+import Banner from './components/Banner';
 import TopBar from './components/TopBar';
 import LeftMenu, { leftMenuWidth } from './components/LeftMenu';
 import ConfigTree from './components/ConfigTree';
@@ -16,6 +17,20 @@ import Access from './components/Access';
 import ErrorSnackbar from './components/ErrorSnackbar';
 import GlobalLog from './components/GlobalLog';
 
+
+// The height of the top bar at each breakpoint, as the offset of what
+// sticks right below it.
+function belowTopBar(toolbar: object): Record<string, unknown> {
+	const offsets: Record<string, unknown> = {};
+	for (const [ key, value ] of Object.entries(toolbar)) {
+		if (key === 'minHeight') {
+			offsets.top = value;
+		} else if (typeof value === 'object' && value !== null) {
+			offsets[key] = belowTopBar(value);
+		}
+	}
+	return offsets;
+}
 
 const useStyles = makeStyles((theme: Theme) => ({
 	root: {
@@ -54,6 +69,28 @@ const useStyles = makeStyles((theme: Theme) => ({
 		},
 	},
 	menuSliding: {},
+	// The banner stays in view under the top bar and moves aside with the
+	// left menu as the page does. It is not inside the page, whose
+	// overflow would keep it from sticking, nor inside the top bar, which
+	// would then grow over the left menu.
+	banner: {
+		position: 'sticky',
+		zIndex: theme.zIndex.appBar - 2,
+		...belowTopBar(theme.mixins.toolbar),
+		transition: theme.transitions.create('margin', {
+			easing: theme.transitions.easing.sharp,
+			duration: theme.transitions.duration.leavingScreen,
+		}),
+	},
+	bannerShift: {
+		transition: theme.transitions.create('margin', {
+			easing: theme.transitions.easing.easeOut,
+			duration: theme.transitions.duration.enteringScreen,
+		}),
+		[theme.breakpoints.up('md')]: {
+			marginLeft: leftMenuWidth,
+		},
+	},
 }), { name: 'App' });
 
 interface AppRootProps {
@@ -85,6 +122,7 @@ function AppRoot(props: AppRootProps) {
 						paletteType={props.paletteType}
 						onChangePaletteType={props.onChangePaletteType}
 					/>
+					<Banner className={clsx(classes.banner, menu && classes.bannerShift)}/>
 					<main className={clsx(classes.main, menu && classes.mainShift, menuSliding && classes.menuSliding)}>
 						<Route exact path="/" render={props => <ConfigTree {...props} search={search} onSearching={setSearching} onError={onError}/>}/>
 						<Route exact path="/history/" render={props => <GlobalLog {...props} onError={onError}/>}/>

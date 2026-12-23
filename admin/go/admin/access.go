@@ -39,11 +39,17 @@ func SelectAccess(ctx context.Context, path string) ([]Access, error) {
 	return list, nil
 }
 
+// UserCanEditAccess reports whether the user, who is the request's, may
+// edit the access rights of the parameter at path: with write access to
+// it, as a freeze leaves it, or as a member of root.
 func UserCanEditAccess(ctx context.Context, user, path string) (bool, error) {
 	row := DB.QueryRowContext(ctx, "SELECT my_config_tree_access(t.ID, ?) AS RW FROM my_config_tree t WHERE t.Path = ?", user, path)
 	var access NullBool
 	err := row.Scan(&access)
 	if err != nil {
+		return false, err
+	}
+	if access, err = freezeAccess(ctx, path, access); err != nil {
 		return false, err
 	}
 	if access.Valid && access.Bool {

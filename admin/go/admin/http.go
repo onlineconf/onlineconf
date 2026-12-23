@@ -1,12 +1,15 @@
 package admin
 
 import (
+	"context"
 	"database/sql"
 	"encoding/json"
 	"errors"
 	"net/http"
 	"net/url"
 	"strconv"
+	"strings"
+	"unicode/utf8"
 
 	"github.com/gorilla/mux"
 	"github.com/rs/zerolog/log"
@@ -40,7 +43,7 @@ var writeResponse = WriteResponseOrErrorFunc(writeError)
 
 func RegisterRoutes(r *mux.Router) {
 	r.Use(authMiddleware)
-	r.Use(policyMemoMiddleware)
+	r.Use(requestMemoMiddleware)
 	r.Use(csrfProtection)
 
 	c := r.Path("/config{path:(?:/|(?:/[^/]+)+)}").Subrouter()
@@ -452,6 +455,7 @@ var (
 type UIConfig struct {
 	Avatar     *Avatar            `json:"avatar,omitempty"`
 	Encryption UIEncryptionConfig `json:"encryption"`
+	Banner     string             `json:"banner,omitempty"` // the message for every user, when there is one
 }
 
 // UIEncryptionConfig tells the UI whether encrypted writes are accepted on
@@ -488,6 +492,11 @@ func serveUIConfig(w http.ResponseWriter, req *http.Request) {
 	}
 	config.Encryption.Enabled = enabled
 
+	if config.Banner, err = selectBannerMessage(req.Context()); err != nil {
+		writeError(req.Context(), w, err)
+		return
+	}
+
 	// the avatar is read by path — not through the caller's rights, which
 	// would hide it from some users — and a value that cannot be used is
 	// logged and left out: only a database error fails the response
@@ -519,6 +528,39 @@ func serveUIConfig(w http.ResponseWriter, req *http.Request) {
 		}
 	}
 	writeResponse(req.Context(), w, config, nil)
+}
+
+// bannerMessageLimit bounds the banner message, in characters: it is a line
+// or two above every page, not a document.
+const bannerMessageLimit = 500
+
+// selectBannerMessage reads the message for every user of the UI, empty
+// when there is none. It is served to everybody whatever their access, so
+// the parameter is read as a shown value: no symlink is followed, and only
+// a plain, unencrypted text is a message.
+func selectBannerMessage(ctx context.Context) (string, error) {
+	text, ok, err := bannerMessage.shownText(ctx)
+	if err != nil || !ok {
+		return "", err
+	}
+	return trimBannerMessage(text), nil
+}
+
+// trimBannerMessage trims the message and cuts one longer than
+// bannerMessageLimit characters, an ellipsis in place of what is cut.
+func trimBannerMessage(text string) string {
+	text = strings.TrimSpace(text)
+	if utf8.RuneCountInString(text) <= bannerMessageLimit {
+		return text
+	}
+	kept := 0
+	for i := range text {
+		if kept == bannerMessageLimit-1 {
+			return strings.TrimSpace(text[:i]) + "…"
+		}
+		kept++
+	}
+	return text
 }
 
 func csrfProtection(next http.Handler) http.Handler {

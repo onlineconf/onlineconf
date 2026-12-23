@@ -44,14 +44,14 @@ func isValueEncryptionEnabled(ctx context.Context) (bool, error) {
 
 // revealRequiresWrite reads the reveal policy: true unless the policy
 // parameter says "ro". A request reads it once, through the memo its
-// context carries (withPolicyMemo); a background context reads the database
-// each time.
+// context carries (withRequestMemo); a background context reads the
+// database each time.
 func revealRequiresWrite(ctx context.Context) (bool, error) {
-	memo, _ := ctx.Value(policyMemoKey{}).(*policyMemo)
+	memo, _ := ctx.Value(requestMemoKey{}).(*requestMemo)
 	if memo != nil {
 		memo.mu.Lock()
 		defer memo.mu.Unlock()
-		if memo.read {
+		if memo.policyRead {
 			return memo.requireWrite, nil
 		}
 	}
@@ -61,7 +61,7 @@ func revealRequiresWrite(ctx context.Context) (bool, error) {
 	}
 	requireWrite := !(ok && strings.TrimSpace(value) == "ro")
 	if memo != nil {
-		memo.read, memo.requireWrite = true, requireWrite
+		memo.policyRead, memo.requireWrite = true, requireWrite
 	}
 	return requireWrite, nil
 }

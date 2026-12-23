@@ -20,6 +20,10 @@ const noEncryption: EncryptionConfig = { enabled: false };
 // that has the feature off.
 export const EncryptionContext = React.createContext<EncryptionConfig>(noEncryption);
 
+// The message for every user of the UI, shown by Banner: none until
+// /ui-config arrives, and none when the server holds none.
+export const BannerContext = React.createContext<string | undefined>(undefined);
+
 export type PaletteType = 'system' | 'light' | 'dark';
 
 interface UIConfigProviderProps {
@@ -53,7 +57,9 @@ export default function UIConfigProvider(props: UIConfigProviderProps) {
 			<ThemeProvider theme={theme}>
 				<AvatarContext.Provider value={config?.avatar}>
 					<EncryptionContext.Provider value={encryption}>
-						{props.children}
+						<BannerContext.Provider value={config?.banner}>
+							{props.children}
+						</BannerContext.Provider>
 					</EncryptionContext.Provider>
 				</AvatarContext.Provider>
 			</ThemeProvider>

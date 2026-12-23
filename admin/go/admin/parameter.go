@@ -110,7 +110,9 @@ func scanParameters(rows *sql.Rows) ([]*Parameter, error) {
 // finishScan applies the read-side rules to a freshly scanned row: no value
 // without read access, never a stored ciphertext — an encrypted value is
 // masked (null, marker kept) until an explicit reveal, for every caller —
-// and can_reveal from the reveal policy and the caller's access.
+// can_reveal from the reveal policy and the caller's access, and then the
+// access as a freeze leaves it. In that order: a freeze takes the right to
+// write a parameter, not the right to reveal it.
 func (p *Parameter) finishScan(ctx context.Context) error {
 	if !p.RW.Valid {
 		p.Value = NullString{}
@@ -125,6 +127,11 @@ func (p *Parameter) finishScan(ctx context.Context) error {
 		}
 		p.CanReveal = canReveal(requireWrite, p.RW)
 	}
+	rw, err := freezeAccess(ctx, p.Path, p.RW)
+	if err != nil {
+		return err
+	}
+	p.RW = rw
 	return nil
 }
 
@@ -1141,7 +1148,8 @@ func formatSymlinkCheckQuery(target string, isSymlink bool) (query string, param
 
 // selectParameterForUpdate locks the row for a write and returns it as
 // stored (no masking: the write path compares and re-encrypts stored
-// values).
+// values). Every write of the tree asks it for the rows it writes to, and
+// is refused here without write access to one of them, or during a freeze.
 func selectParameterForUpdate(ctx context.Context, tx *sql.Tx, path string) (*Parameter, error) {
 	p, err := scanParameter(tx.QueryRowContext(ctx, selectFromConfig+"WHERE Path = ? AND NOT Deleted FOR UPDATE", Username(ctx), path))
 	if err != nil {
@@ -1152,6 +1160,9 @@ func selectParameterForUpdate(ctx context.Context, tx *sql.Tx, path string) (*Pa
 	}
 	if !(p.RW.Valid && p.RW.Bool) {
 		return nil, ErrAccessDenied
+	}
+	if err := freezeRefusal(ctx, p.Path); err != nil {
+		return nil, err
 	}
 	return p, nil
 }
