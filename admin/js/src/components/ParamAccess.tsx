@@ -17,6 +17,7 @@ import Checkbox from '@mui/material/Checkbox';
 import { useTheme, useMediaQuery } from '@mui/material';
 
 import ParamDialogTitle from './ParamDialogTitle';
+import ErrorContext from './ErrorContext';
 
 import { ParamDialogProps } from './common';
 import * as API from '../api';
@@ -61,6 +62,11 @@ class ParamAccess extends React.Component<ParamDialogProps & WithStyles<typeof s
 	};
 
 	private cts?: CancelTokenSource;
+
+	// A change that fails is reported here: the onError the dialog is
+	// given also closes it, which suits a failed load only.
+	static contextType = ErrorContext;
+	context!: React.ContextType<typeof ErrorContext>;
 
 	componentDidMount() {
 		this.load();
@@ -123,17 +129,21 @@ class ParamAccess extends React.Component<ParamDialogProps & WithStyles<typeof s
 					}
 				}
 				(async () => {
-					const data = await API.deleteParamAccess(this.props.path, group);
-					this.setState(({ access }) => {
-						for (const group of access) {
-							if (group.group === data.group) {
-								group.overridden = data.overridden;
-								group.rw = data.rw;
-								delete(group.indeterminate);
+					try {
+						const data = await API.deleteParamAccess(this.props.path, group);
+						this.setState(({ access }) => {
+							for (const group of access) {
+								if (group.group === data.group) {
+									group.overridden = data.overridden;
+									group.rw = data.rw;
+									delete(group.indeterminate);
+								}
 							}
-						}
-						return { access };
-					});
+							return { access };
+						});
+					} catch (error) {
+						this.context(error);
+					}
 				})();
 			}
 		};
@@ -141,17 +151,21 @@ class ParamAccess extends React.Component<ParamDialogProps & WithStyles<typeof s
 
 	private rwHandler(group: string, rw: boolean | null) {
 		return async () => {
-			const data = await API.postParamAccess(this.props.path, group, rw);
-			this.setState(({ access }) => {
-				for (const group of access) {
-					if (group.group === data.group) {
-						group.overridden = data.overridden;
-						group.rw = data.rw;
-						delete(group.indeterminate);
+			try {
+				const data = await API.postParamAccess(this.props.path, group, rw);
+				this.setState(({ access }) => {
+					for (const group of access) {
+						if (group.group === data.group) {
+							group.overridden = data.overridden;
+							group.rw = data.rw;
+							delete(group.indeterminate);
+						}
 					}
-				}
-				return { access };
-			});
+					return { access };
+				});
+			} catch (error) {
+				this.context(error);
+			}
 		};
 	}
 

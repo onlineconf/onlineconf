@@ -142,14 +142,30 @@ func SelectLog(ctx context.Context, filter LogFilter, lastID int) ([]LogEntry, e
 			l.storedValue = l.Value
 			if l.Encrypted {
 				l.Value = NullString{}
-				requireWrite, err := revealRequiresWrite(ctx)
-				if err != nil {
-					return nil, err
-				}
-				l.CanReveal = canReveal(requireWrite, l.RW)
 			}
 		}
 		list = append(list, l)
+	}
+	// what an entry needs from the database is read once the listing is
+	// read and its connection free, as for the rows of the tree
+	// (scanParameters): the reveal right, and then the access as a freeze
+	// leaves it — by the path of the entry, which is where a rollback to it
+	// would write
+	for i := range list {
+		l := &list[i]
+		if !l.RW.Valid {
+			continue
+		}
+		if l.Encrypted {
+			requireWrite, err := revealRequiresWrite(ctx)
+			if err != nil {
+				return nil, err
+			}
+			l.CanReveal = canReveal(requireWrite, l.RW)
+		}
+		if l.RW, err = freezeAccess(ctx, l.Path, l.RW); err != nil {
+			return nil, err
+		}
 	}
 	return list, nil
 }

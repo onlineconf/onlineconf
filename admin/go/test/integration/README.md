@@ -3,8 +3,10 @@
 End-to-end tests that drive the `onlineconf-admin` docker-compose stack
 (admin server + MySQL seeded from `admin/etc/*.sql`) over its HTTP API,
 asserting behavior of the move / soft-delete / change-log / notification
-paths and of value encryption (the key file, reveals, sealing, restores,
-rotation). The only host requirements are Go and `docker compose`.
+paths, of value encryption (the key file, reveals, sealing, restores,
+rotation), of the freeze (the lowered access, the whitelist, the freeze's
+own settings) and of the banner message. The only host requirements are Go
+and `docker compose`.
 
 The suite is separated from the unit tests with build tags: these files build
 only with the `integration` tag, while unit tests carry `!integration` — so
@@ -31,7 +33,10 @@ stack down. Environment knobs:
 Auth uses the `admin`/`admin` demo account from `admin/etc/example-auth.sql`;
 the botapi test provisions its own bot account through the API. Parameter
 paths are suffixed with the test process pid, so re-runs against a persistent
-stack do not collide. Database assertions go through
+stack do not collide. The freeze tests write the settings under
+`/onlineconf/freeze` and `/onlineconf/banner-message`, which have fixed
+paths, and leave them without a freeze and without a banner. Database
+assertions go through
 `docker compose exec onlineconf-database mysql` since the MySQL port is not
 published on the host.
 
@@ -73,3 +78,8 @@ container's image with `docker run` on the stack's network.
 | `TestStartupWithoutKeyFails` | An instance without a key file refuses to start against encrypted parameters. |
 | `TestKeyRotationSweep` | A rotation through `/onlineconf/value-encryption/key-id` with a racing writer, back and forth, an unknown key refused, a restart with the new key alone. |
 | `TestSchemaVersionGuard` | A schema behind the binary is fatal and names the update file; a newer one only warns. |
+| `TestFreezeReadOnly` | During a freeze what a user could write is served with `rw: false` — by `/config` with children and subtrees, the batch read, the search and both histories — and every write of the tree is the `AccessDenied` of a missing right, leaves no trace and is named in the log; reads and reveals are served; a root user is frozen too, and still edits access rights, user groups and the monitoring list; afterwards the same writes pass. |
+| `TestFreezeWhitelist` | A user is whitelisted by name in any case, by `group:<name>`, in a Text, a List, a JSON or YAML array and through a symlink; a whitelist that is no list admits nobody; the whitelist exempts from the freeze only, and root is not exempt. |
+| `TestFreezeControls` | Off the whitelist, the settings under `/onlineconf/freeze` are served writable and written under the access rights, their access rights included, and end the freeze; nothing is moved into the branch or out of it, a rename inside passes, a neighboring path is frozen; a user without access gets `AccessDenied`. |
+| `TestFreezeSwitchForms` | The switch is on as a text other than empty and `0`, directly or through a symlink, and off absent, deleted, encrypted or of any other type. |
+| `TestBannerMessage` | `/ui-config` serves the text of `/onlineconf/banner-message` to every user, a freeze or not, trimmed and cut at 500 characters; a value that is not a plain text is no banner, and a symlink there is not followed; the parameter is read-only during a freeze like any other; `/freeze-status` is no endpoint. |

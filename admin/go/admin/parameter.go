@@ -74,7 +74,8 @@ type rowScanner interface {
 }
 
 // scanParameter reads one row of selectFields as stored. Every reader but
-// the write path's locked read then applies finishScan.
+// the write path's locked read then applies finishScan, a listing once all
+// of its rows are read (scanParameters).
 func scanParameter(row rowScanner) (*Parameter, error) {
 	p := Parameter{}
 	err := row.Scan(
@@ -88,10 +89,30 @@ func scanParameter(row rowScanner) (*Parameter, error) {
 	return &p, nil
 }
 
+// scanParameters reads every row of a listing as stored and leaves the
+// query closed, for finishScan to be applied to them next. finishScan reads
+// the database itself for what a row needs, and must not do so while the
+// listing still holds its connection: the request would need two at once,
+// and with more such requests than connections none would get its second.
+func scanParameters(rows *sql.Rows) ([]*Parameter, error) {
+	defer rows.Close()
+	var list []*Parameter
+	for rows.Next() {
+		p, err := scanParameter(rows)
+		if err != nil {
+			return nil, err
+		}
+		list = append(list, p)
+	}
+	return list, rows.Err()
+}
+
 // finishScan applies the read-side rules to a freshly scanned row: no value
 // without read access, never a stored ciphertext — an encrypted value is
 // masked (null, marker kept) until an explicit reveal, for every caller —
-// and can_reveal from the reveal policy and the caller's access.
+// can_reveal from the reveal policy and the caller's access, and then the
+// access as a freeze leaves it. In that order: a freeze takes the right to
+// write a parameter, not the right to reveal it.
 func (p *Parameter) finishScan(ctx context.Context) error {
 	if !p.RW.Valid {
 		p.Value = NullString{}
@@ -106,6 +127,11 @@ func (p *Parameter) finishScan(ctx context.Context) error {
 		}
 		p.CanReveal = canReveal(requireWrite, p.RW)
 	}
+	rw, err := freezeAccess(ctx, p.Path, p.RW)
+	if err != nil {
+		return err
+	}
+	p.RW = rw
 	return nil
 }
 
@@ -216,19 +242,18 @@ func selectChildren(ctx context.Context, params []ParameterWithDescendants) erro
 	if err != nil {
 		return err
 	}
-	defer rows.Close()
-	for rows.Next() {
-		c, err := scanParameter(rows)
-		if err != nil {
-			return err
-		}
+	children, err := scanParameters(rows)
+	if err != nil {
+		return err
+	}
+	for _, c := range children {
 		if err := c.finishScan(ctx); err != nil {
 			return err
 		}
 		parent := paramsMap[int(c.ParentID.Int64)]
 		parent.AddChild(*c)
 	}
-	return rows.Err()
+	return nil
 }
 
 type ParameterWithChildren struct {
@@ -342,13 +367,12 @@ func SelectWithChildrenMulti(ctx context.Context, paths []string) (map[string]*P
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
+	params, err := scanParameters(rows)
+	if err != nil {
+		return nil, err
+	}
 	result := make(map[string]*ParameterWithChildren)
-	for rows.Next() {
-		p, err := scanParameter(rows)
-		if err != nil {
-			return nil, err
-		}
+	for _, p := range params {
 		if err := p.finishScan(ctx); err != nil {
 			return nil, err
 		}
@@ -368,7 +392,7 @@ func SelectWithChildrenMulti(ctx context.Context, paths []string) (map[string]*P
 			}
 		}
 	}
-	return result, rows.Err()
+	return result, nil
 }
 
 func SearchParameters(ctx context.Context, term string) ([]Parameter, error) {
@@ -393,19 +417,18 @@ func SearchParameters(ctx context.Context, term string) ([]Parameter, error) {
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
-	list := make([]Parameter, 0)
-	for rows.Next() {
-		p, err := scanParameter(rows)
-		if err != nil {
-			return nil, err
-		}
+	params, err := scanParameters(rows)
+	if err != nil {
+		return nil, err
+	}
+	list := make([]Parameter, 0, len(params))
+	for _, p := range params {
 		if err := p.finishScan(ctx); err != nil {
 			return nil, err
 		}
 		list = append(list, *p)
 	}
-	return list, rows.Err()
+	return list, nil
 }
 
 func CreateParameter(ctx context.Context, path, contentType string, encrypted bool, value string, optSummary, optDescription, optNotification NullString, comment string) error {
@@ -1125,7 +1148,8 @@ func formatSymlinkCheckQuery(target string, isSymlink bool) (query string, param
 
 // selectParameterForUpdate locks the row for a write and returns it as
 // stored (no masking: the write path compares and re-encrypts stored
-// values).
+// values). Every write of the tree asks it for the rows it writes to, and
+// is refused here without write access to one of them, or during a freeze.
 func selectParameterForUpdate(ctx context.Context, tx *sql.Tx, path string) (*Parameter, error) {
 	p, err := scanParameter(tx.QueryRowContext(ctx, selectFromConfig+"WHERE Path = ? AND NOT Deleted FOR UPDATE", Username(ctx), path))
 	if err != nil {
@@ -1136,6 +1160,9 @@ func selectParameterForUpdate(ctx context.Context, tx *sql.Tx, path string) (*Pa
 	}
 	if !(p.RW.Valid && p.RW.Bool) {
 		return nil, ErrAccessDenied
+	}
+	if err := freezeRefusal(ctx, p.Path); err != nil {
+		return nil, err
 	}
 	return p, nil
 }

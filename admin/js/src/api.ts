@@ -292,6 +292,8 @@ export async function getUsers(term: string) {
 export interface UIConfig {
 	avatar?: AvatarConfig;
 	encryption: EncryptionConfig;
+	// the server's message for every user (Banner): plain text, never markup
+	banner?: string;
 }
 
 export interface EncryptionConfig {

@@ -234,6 +234,8 @@ Any parameter of the tree can be configured to be readable and writable by a spe
 
 The system has the special group `root` which has additional capabilities such as a management of groups of users.
 
+A *freeze* makes every parameter read-only for everyone who is not on its whitelist: see `/onlineconf/freeze` below.
+
 ## The special parameters
 
 The configuration tree of OnlineConf has the special branch `/onlineconf`. It is used to configure the behavior of OnlineConf itself and makes some interesting things possible.
@@ -355,6 +357,65 @@ answers encrypted writes with the error `EncryptionKeyMissing`.
 `GET /encryption-status` shows the wanted key and where it comes from
 (`wanted`: `parameter`, `registry` or `key file`) and the key in use
 (`recorded`).
+
+### /onlineconf/freeze
+
+A *freeze* makes the configuration read-only for everyone who is not on
+its whitelist: every parameter is served as read-only, whatever the access
+rights say, and a change of a parameter — its creation, its value, its
+description, its notification setting, a move, a deletion, a rollback — is
+refused with the error `AccessDenied`, as it is for a user without write
+access. Reading — the tree, the history, revealing an encrypted value —
+and the delivery of configurations to managed servers are not affected.
+What is not a parameter is not frozen: a `root` user still manages the
+user groups, the access rights of parameters and the list of monitored
+servers.
+
+`/onlineconf/freeze/enable` turns the freeze on while it holds a non-empty
+text value other than `0`; write `1` and `0`. Absent means off: nothing
+creates the parameter.
+
+`/onlineconf/freeze/whitelist` lists who keeps working during a freeze: a
+comma-separated list (of type List or Text; a JSON or YAML array of
+strings is read too) of usernames and of user groups written as
+`group:<name>`, for example `alice, bob, group:release-managers`.
+Usernames are compared without regard to case, as the access rights
+compare them. A whitelisted user still needs the usual access rights, and
+the group `root` is not exempt unless `group:root` is listed. An absent
+whitelist, like one that cannot be read as such a list, admits nobody.
+
+The freeze does not apply to its own settings: `/onlineconf/freeze` and
+the parameters below it keep their access rights. So whoever may write
+`/onlineconf/freeze/enable` can end a freeze without being on the
+whitelist, and whoever may write the whitelist can join it: create the
+branch and set its access rights before the first freeze.
+
+Both settings are read by path like the other settings under
+`/onlineconf` that the server consults for its own behavior — a symlink is
+followed, access rights are not consulted, an encrypted value, a case or a
+template counts as absent — and a change applies to the next request on
+every instance. The UI learns what may be edited with the parameters it
+loads: a page loaded before a freeze offers edits that the server then
+refuses, and one loaded during a freeze stays read-only afterwards, until
+it is reloaded. To a client such a refusal reads as a missing right does;
+the server's log names the freeze (`modification refused: freeze`, with
+the path of the parameter). Nothing tells the users about a freeze by
+itself: write a message into `/onlineconf/banner-message` before you turn
+the freeze on, and remove it after you turn it off. Declare a freeze only
+once every instance runs a version that knows it: an older instance keeps
+accepting modifications.
+
+### /onlineconf/banner-message
+
+`/onlineconf/banner-message` is a text shown to every user in a banner on
+every page of the UI, for as long as the parameter holds one: a planned
+maintenance, an incident, a freeze and whom to ask. It must be a plain
+Text, and one longer than 500 characters is cut; a symlink there is not
+followed, because the text is served to all users through `/ui-config`
+whatever their access rights. The UI reads it when a page is loaded. To
+take the banner down, write an empty text or delete the parameter. The
+parameter is one like any other: during a freeze it is read-only too, for
+everyone who is not on the whitelist.
 
 ## Reading a configuration from an application
 
