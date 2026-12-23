@@ -142,14 +142,22 @@ func SelectLog(ctx context.Context, filter LogFilter, lastID int) ([]LogEntry, e
 			l.storedValue = l.Value
 			if l.Encrypted {
 				l.Value = NullString{}
-				requireWrite, err := revealRequiresWrite(ctx)
-				if err != nil {
-					return nil, err
-				}
-				l.CanReveal = canReveal(requireWrite, l.RW)
 			}
 		}
 		list = append(list, l)
+	}
+	// what an entry needs from the database is read once the listing is
+	// read and its connection free, as for the rows of the tree
+	// (scanParameters)
+	for i := range list {
+		l := &list[i]
+		if l.RW.Valid && l.Encrypted {
+			requireWrite, err := revealRequiresWrite(ctx)
+			if err != nil {
+				return nil, err
+			}
+			l.CanReveal = canReveal(requireWrite, l.RW)
+		}
 	}
 	return list, nil
 }

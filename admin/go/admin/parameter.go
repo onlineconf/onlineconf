@@ -74,7 +74,8 @@ type rowScanner interface {
 }
 
 // scanParameter reads one row of selectFields as stored. Every reader but
-// the write path's locked read then applies finishScan.
+// the write path's locked read then applies finishScan, a listing once all
+// of its rows are read (scanParameters).
 func scanParameter(row rowScanner) (*Parameter, error) {
 	p := Parameter{}
 	err := row.Scan(
@@ -86,6 +87,24 @@ func scanParameter(row rowScanner) (*Parameter, error) {
 		return nil, err
 	}
 	return &p, nil
+}
+
+// scanParameters reads every row of a listing as stored and leaves the
+// query closed, for finishScan to be applied to them next. finishScan reads
+// the database itself for what a row needs, and must not do so while the
+// listing still holds its connection: the request would need two at once,
+// and with more such requests than connections none would get its second.
+func scanParameters(rows *sql.Rows) ([]*Parameter, error) {
+	defer rows.Close()
+	var list []*Parameter
+	for rows.Next() {
+		p, err := scanParameter(rows)
+		if err != nil {
+			return nil, err
+		}
+		list = append(list, p)
+	}
+	return list, rows.Err()
 }
 
 // finishScan applies the read-side rules to a freshly scanned row: no value
@@ -216,19 +235,18 @@ func selectChildren(ctx context.Context, params []ParameterWithDescendants) erro
 	if err != nil {
 		return err
 	}
-	defer rows.Close()
-	for rows.Next() {
-		c, err := scanParameter(rows)
-		if err != nil {
-			return err
-		}
+	children, err := scanParameters(rows)
+	if err != nil {
+		return err
+	}
+	for _, c := range children {
 		if err := c.finishScan(ctx); err != nil {
 			return err
 		}
 		parent := paramsMap[int(c.ParentID.Int64)]
 		parent.AddChild(*c)
 	}
-	return rows.Err()
+	return nil
 }
 
 type ParameterWithChildren struct {
@@ -342,13 +360,12 @@ func SelectWithChildrenMulti(ctx context.Context, paths []string) (map[string]*P
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
+	params, err := scanParameters(rows)
+	if err != nil {
+		return nil, err
+	}
 	result := make(map[string]*ParameterWithChildren)
-	for rows.Next() {
-		p, err := scanParameter(rows)
-		if err != nil {
-			return nil, err
-		}
+	for _, p := range params {
 		if err := p.finishScan(ctx); err != nil {
 			return nil, err
 		}
@@ -368,7 +385,7 @@ func SelectWithChildrenMulti(ctx context.Context, paths []string) (map[string]*P
 			}
 		}
 	}
-	return result, rows.Err()
+	return result, nil
 }
 
 func SearchParameters(ctx context.Context, term string) ([]Parameter, error) {
@@ -393,19 +410,18 @@ func SearchParameters(ctx context.Context, term string) ([]Parameter, error) {
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
-	list := make([]Parameter, 0)
-	for rows.Next() {
-		p, err := scanParameter(rows)
-		if err != nil {
-			return nil, err
-		}
+	params, err := scanParameters(rows)
+	if err != nil {
+		return nil, err
+	}
+	list := make([]Parameter, 0, len(params))
+	for _, p := range params {
 		if err := p.finishScan(ctx); err != nil {
 			return nil, err
 		}
 		list = append(list, *p)
 	}
-	return list, rows.Err()
+	return list, nil
 }
 
 func CreateParameter(ctx context.Context, path, contentType string, encrypted bool, value string, optSummary, optDescription, optNotification NullString, comment string) error {

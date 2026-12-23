@@ -73,7 +73,7 @@ const Viewer = ({ param, classes, t, ...props }: ViewerProps & WithStyles<typeof
 				</div>
 			</DialogContent>
 			<DialogActions>
-				<Button onClick={props.onDescribe}>{t('param.menu.describe')}</Button>
+				<Button onClick={props.onDescribe} disabled={param.rw !== true}>{t('param.menu.describe')}</Button>
 				<Button onClick={props.onEdit} disabled={param.rw !== true}>{t('param.menu.edit')}</Button>
 				<Button color="primary" onClick={props.onClose}>{t('button.close')}</Button>
 			</DialogActions>
